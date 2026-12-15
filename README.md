@@ -4,9 +4,9 @@ A progressive path tracer that runs in the browser on WebGPU. It refines a Corne
 
 **Live:** https://pathtracer-47k.pages.dev
 
-[![The path tracer after 256 samples per pixel: a Cornell box with a mirror sphere and a glass sphere, render controls below, and the WGSL tracer source open in the editor on the right](docs/screenshot.jpg)](https://pathtracer-47k.pages.dev)
+[![The path tracer after 1,024 samples per pixel: a Cornell box with a mirror sphere and a glass sphere, render controls below, and the WGSL tracer source open in the editor on the right](docs/screenshot.jpg)](https://pathtracer-47k.pages.dev)
 
-<sub>Cornell box with a mirror and a glass sphere at 256 spp, denoised. The BVH over its 10,252 triangles was built on the GPU in 91 dispatches.</sub>
+<sub>Cornell box with a mirror and a glass sphere at 1,024 spp, 16 bounces, full resolution, denoised. The BVH over its 10,252 triangles was built on the GPU in 91 dispatches.</sub>
 
 ## What's in it
 
