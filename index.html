@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser path tracer</title>
+<meta name="claude:search" content="A progressive WebGPU path tracer that renders a Cornell box, a glass-and-mirror sphere scene, a torus knot or an uploaded OBJ model, refining the image sample by sample. Triangles live in a linear BVH that is built and traversed on the GPU, with a CPU SAH builder to compare; an edge-aware a-trous denoiser cleans early frames, and a live WGSL editor beside the render recompiles the kernels as you type. Dark graphite studio styling with the Cornell box red and green walls framing the render.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;
+  --bg:#141312;--panel:#1b1a18;--raise:#25231f;--rule:#2f2c28;--code:#100f0e;
+  --ink:#f1ede6;--mute:#a39d94;--dim:#76716a;
+  --red:#d9473b;--green:#4ba45d;--light:#ffe6b3;--plate:#0b0a09;
+  --sans:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);overflow-x:clip;display:grid;grid-template-rows:auto minmax(0,1fr)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--light);outline-offset:2px}
+
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px max(16px,1.6vw);background:var(--panel);border-bottom:1px solid var(--rule)}
+.brand{display:flex;align-items:center;gap:12px;margin-right:auto}
+.brand svg{width:34px;height:34px;flex:none}
+h1{font-size:clamp(19px,1.7vw,23px);line-height:1.1;font-weight:650;margin:0;letter-spacing:-.015em}
+.pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select{appearance:none;-webkit-appearance:none;height:40px;border:1px solid var(--rule);background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a39d94' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center;border-radius:10px;padding:0 32px 0 12px;font-size:14px;cursor:pointer}
+select:hover,.btn:hover{border-color:#47423c}
+select option{background:#25231f}
+.btn{height:40px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--rule);background:var(--raise);border-radius:10px;padding:0 14px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap}
+.btn svg{width:14px;height:14px}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+.btn.primary:hover{background:#e65347;border-color:#e65347}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+#file:focus-visible+label{outline:2px solid var(--light);outline-offset:2px}
+body:not([data-mesh="1"]) .meshonly{display:none}
+
+main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(340px,1fr);min-height:0}
+.stage{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;padding:14px;gap:14px}
+
+/* The render plate is framed like the box it shows: red wall, green wall, a light in the ceiling. */
+#view{position:relative;background:var(--plate);min-height:280px;overflow:hidden;touch-action:none;border-radius:14px;box-shadow:0 0 0 1px var(--rule)}
+.frame{position:absolute;inset:0;border-radius:inherit;box-shadow:inset 4px 0 0 var(--red),inset -4px 0 0 var(--green);pointer-events:none;z-index:1}
+#view::before{content:'';position:absolute;left:50%;top:0;width:min(120px,22%);height:3px;transform:translateX(-50%);background:var(--light);border-radius:0 0 3px 3px;box-shadow:0 0 18px 4px #ffe6b366;z-index:1;pointer-events:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#cv:active{cursor:grabbing}
+.tl{position:absolute;left:22px;top:16px;color:#fff;pointer-events:none;text-shadow:0 1px 10px #000c}
+#spp{display:block;font-size:clamp(30px,3.4vw,46px);line-height:1;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#spp-note{font-size:13px;color:#ddd6cb}
+.hint{position:absolute;right:22px;top:16px;color:#fff;opacity:.6;font-size:13px;pointer-events:none;text-align:right;text-shadow:0 1px 8px #000c}
+#stats{position:absolute;left:22px;right:22px;bottom:14px;color:#ddd6cb;font-size:13px;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 1px 8px #000c}
+#prog{position:absolute;left:4px;right:4px;bottom:0;height:3px;background:#ffffff14;pointer-events:none}
+#prog i{display:block;height:100%;width:0;background:var(--light);box-shadow:0 0 10px #ffe6b388;transition:width .25s linear}
+#view.drag::after{content:'Drop an .obj (and its .mtl) to render it';position:absolute;inset:14px;border:2px dashed #ffe6b399;border-radius:12px;display:grid;place-items:center;color:var(--light);font-size:19px;font-weight:500;background:#0b0a09d9;z-index:2}
+.msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(520px,90%);background:var(--raise);color:var(--ink);border:1px solid #47423c;border-radius:12px;padding:16px 18px;font-size:14px;box-shadow:0 18px 50px #000b;z-index:3}
+.msg.err b{color:#ff7a6e}
+.msg .btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.msg button{height:40px;border-radius:10px;border:1px solid #47423c;background:var(--panel);padding:0 14px;cursor:pointer}
+
+.ctl{display:grid;gap:14px;background:var(--panel);border:1px solid var(--rule);border-radius:14px;padding:14px 16px 12px}
+.row{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 16px}
+.fields select{width:100%}
+.fld{display:grid;gap:5px}
+.fld>span,.sl>span{font-size:12.5px;color:var(--mute);font-weight:500}
+.sw{display:inline-flex;align-items:center;gap:10px;height:40px;cursor:pointer;font-size:14px;font-weight:500;padding:0 4px}
+.sw input{appearance:none;-webkit-appearance:none;width:38px;height:22px;border-radius:11px;background:#3a3631;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.sw input::before{content:'';position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#d8d2c8;transition:transform .15s}
+.sw input:checked{background:var(--green)}
+.sw input:checked::before{transform:translateX(16px);background:#fff}
+#sliders{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px 22px;border-top:1px solid var(--rule);padding-top:10px}
+.sl{display:grid}
+.sl>span{display:flex;justify-content:space-between;gap:8px}
+.sl output{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:30px;background:none;margin:0;cursor:pointer;--p:50%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--light) var(--p),#3a3631 var(--p))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:0;margin-top:-6px;box-shadow:0 0 0 4px #ffe6b333,0 1px 4px #000a}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#3a3631}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--light)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 4px #ffe6b333}
+body.nodn #sliders .sl:nth-child(n+6){opacity:.4}
+
+.side{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;background:var(--panel);border-left:1px solid var(--rule)}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--rule)}
+.bar>*{flex:none}.bar #tabs{flex:1 1 auto}
+#tabs{display:flex;gap:4px;overflow-x:auto}
+#tabs button{flex:none;height:36px;border:0;background:none;border-radius:9px;padding:0 11px;font-size:13.5px;font-weight:500;cursor:pointer;color:var(--mute);display:inline-flex;align-items:center;gap:6px}
+#tabs button:hover{color:var(--ink)}
+#tabs button[aria-selected=true]{color:var(--ink);background:var(--raise);box-shadow:inset 0 0 0 1px var(--rule)}
+#tabs button i{width:7px;height:7px;border-radius:50%;display:none;background:var(--red)}
+#tabs button.bad i{display:inline-block}
+.bar .sw{font-size:13px;color:var(--mute)}
+#editor{display:grid;grid-template-columns:auto minmax(0,1fr);overflow:hidden;font:13px/1.65 var(--mono);font-variant-ligatures:none;min-height:260px;background:var(--code)}
+.gut{overflow:hidden;color:var(--dim);text-align:right;user-select:none;border-right:1px solid #201e1b}
+.gut pre{margin:0;padding:14px 10px 14px 12px;font:inherit;min-width:3.2em}
+.gut .e{background:var(--red);color:#fff;border-radius:4px;padding:0 4px}
+#editor .code{position:relative;overflow:hidden;display:block}
+#editor .hl,#editor textarea{position:absolute;top:0;left:0;margin:0;padding:14px 16px;font:inherit;font-variant-ligatures:none;white-space:pre;tab-size:2;border:0;letter-spacing:0}
+#editor .hl{pointer-events:none;min-width:100%;color:#e4ddd2}
+#editor textarea{width:100%;height:100%;resize:none;background:transparent;color:transparent;caret-color:var(--light);outline:none;overflow:auto}
+#editor textarea::selection{background:#ffe6b333;color:transparent}
+.hl .c{color:#7b756c;font-style:italic}.hl .k{color:#ff8a7c}.hl .t{color:#86d39a}
+.hl .n{color:var(--light)}.hl .at{color:#9cc4ff}.hl .f{color:#ffffff;font-weight:600}
+.foot{border-top:1px solid var(--rule);padding:10px 14px 12px;font-size:13.5px;max-height:30vh;overflow:auto}
+#st{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--mute);min-height:26px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block}
+.dot.ok{background:var(--green);box-shadow:0 0 8px #4ba45d99}.dot.bad{background:var(--red);box-shadow:0 0 8px #d9473b99}
+#errs{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font:12.5px/1.5 var(--mono);color:#e4ddd2}
+.link{border:0;background:none;padding:0;color:var(--light);text-decoration:underline;text-underline-offset:2px;cursor:pointer;font:inherit}
+.link.error{color:#ff7a6e}
+.keys{color:var(--dim);font-size:13px;margin:4px 0 0}
+
+@media (max-width:980px){
+  body{display:block;height:auto}
+  main{display:block}
+  .stage{padding:12px}
+  #view{height:min(72vh,620px)}
+  .side{border-left:0;border-top:1px solid var(--rule)}
+  #editor{height:62vh}
+}
+@media (max-width:600px){ .hint{display:none} .stage{padding:10px} .bar{flex-wrap:wrap} .bar #tabs{flex-basis:100%} .bar .sw{margin-left:auto} }
+@media (prefers-reduced-motion:reduce){ *{transition:none!important} }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="7" fill="#25231f" stroke="#2f2c28"/><path d="M7 8h4v18H7z" fill="#d9473b"/><path d="M23 8h4v18h-4z" fill="#4ba45d"/><path d="M11 8h12v18H11z" fill="#3a3631"/><path d="M14 8h6v2h-6z" fill="#ffe6b3"/><path d="M13.5 17.5h5v8.5h-5z" fill="#cfc8bd"/><path d="M18 21h3.5v5H18z" fill="#a39d94"/></svg>
+    <h1>Browser path tracer</h1>
+  </div>
+  <div class="pick">
+    <select id="scene" aria-label="Scene">
+      <option value="cornell">Cornell box</option>
+      <option value="spheres">Cornell box, glass and mirror</option>
+      <option value="knot">Torus knot (48,000 triangles)</option>
+      <option value="upload" disabled>Your model</option>
+    </select>
+    <select id="placement" class="meshonly" aria-label="Placement">
+      <option value="box">Inside the Cornell box</option>
+      <option value="open">On a stage under the sky</option>
+    </select>
+    <select id="material" class="meshonly" aria-label="Material">
+      <option value="file">Model's own materials</option>
+      <option value="clay">Clay</option>
+      <option value="gold">Gold</option>
+      <option value="copper">Brushed copper</option>
+      <option value="mirror">Mirror</option>
+      <option value="glass">Glass</option>
+    </select>
+    <input type="file" id="file" accept=".obj,.mtl" multiple>
+    <label for="file" class="btn primary">Upload .obj</label>
+  </div>
+</header>
+<main>
+  <section class="stage" aria-label="Render">
+    <div id="view">
+      <canvas id="cv"></canvas>
+      <div class="frame"></div>
+      <div class="tl"><span id="spp">0</span><span id="spp-note">samples per pixel</span></div>
+      <div class="hint">Drag to orbit · Shift-drag to pan<br>Scroll to zoom · Double-click to reset</div>
+      <div id="stats"></div>
+      <div id="prog"><i></i></div>
+      <div id="msg" class="msg" hidden></div>
+    </div>
+    <div class="ctl">
+      <div class="row">
+        <button class="btn" id="pause">Pause</button>
+        <button class="btn" id="reset">Restart samples</button>
+        <label class="sw"><input type="checkbox" id="dn" role="switch"> Denoise</label>
+      </div>
+      <div class="fields">
+        <label class="fld"><span>View</span>
+          <select id="view-mode">
+            <option value="0">Beauty</option><option value="1">Albedo guide</option><option value="2">Normal guide</option>
+            <option value="3">Variance</option><option value="4">BVH traversal cost</option>
+          </select></label>
+        <label class="fld"><span>Stop at</span>
+          <select id="stop"><option value="256">256 spp</option><option value="1024">1,024 spp</option><option value="4096">4,096 spp</option><option value="16384">16,384 spp</option><option value="0">Never</option></select></label>
+        <label class="fld"><span>BVH</span>
+          <select id="builder"><option value="gpu">GPU (LBVH)</option><option value="cpu">CPU (SAH)</option></select></label>
+        <label class="fld"><span>Resolution</span>
+          <select id="scale"><option value="0.35">35%</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option></select></label>
+      </div>
+      <div id="sliders"></div>
+    </div>
+  </section>
+  <section class="side" aria-label="Shader editor">
+    <div class="bar">
+      <div id="tabs" role="tablist"></div>
+      <label class="sw"><input type="checkbox" id="live" role="switch"> Live</label>
+      <button class="btn primary" id="run">Compile</button>
+    </div>
+    <div id="editor"></div>
+    <div class="foot">
+      <div id="st"></div>
+      <ul id="errs"></ul>
+      <p class="keys">Ctrl or Cmd + Enter compiles. Edits are kept in this browser. <button class="link" id="revert">Revert this shader to the original</button></p>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
