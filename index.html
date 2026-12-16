@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Browser path tracer</title>
-<meta name="claude:search" content="A progressive WebGPU path tracer that renders a Cornell box, a glass-and-mirror sphere scene, a torus knot or an uploaded OBJ model, refining the image sample by sample. Triangles live in a linear BVH that is built and traversed on the GPU, with a CPU SAH builder to compare; an edge-aware a-trous denoiser cleans early frames, and a live WGSL editor beside the render recompiles the kernels as you type. Dark graphite studio styling with the Cornell box red and green walls framing the render.">
+<meta name="claude:search" content="A progressive WebGPU path tracer with physically based materials: it renders a photo-scanned flight helmet on a concrete floor under a real HDRI sky, a material study of gold, lacquer and tinted glass spheres, Cornell boxes, a torus knot, or an uploaded glTF, OBJ or HDR, refining the image sample by sample. GGX microfacet materials with textures and normal maps, importance-sampled environment light with multiple importance sampling, a linear BVH built and traversed on the GPU, an edge-aware a-trous denoiser, bloom and AgX tone mapping, and a live WGSL editor beside the render. Dark graphite studio styling with the Cornell box red and green walls framing the render.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -38,7 +38,7 @@ select option{background:#25231f}
 body:not([data-mesh="1"]) .meshonly{display:none}
 
 main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(340px,1fr);min-height:0}
-.stage{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;padding:14px;gap:14px}
+.stage{display:grid;grid-template-rows:minmax(300px,1fr) auto;min-height:0;padding:14px;gap:14px;overflow-y:auto;scrollbar-gutter:stable}
 
 /* The render plate is framed like the box it shows: red wall, green wall, a light in the ceiling. */
 #view{position:relative;background:var(--plate);min-height:280px;overflow:hidden;touch-action:none;border-radius:14px;box-shadow:0 0 0 1px var(--rule)}
@@ -53,7 +53,7 @@ main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(340px,1fr);min-he
 #stats{position:absolute;left:22px;right:22px;bottom:14px;color:#ddd6cb;font-size:13px;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 1px 8px #000c}
 #prog{position:absolute;left:4px;right:4px;bottom:0;height:3px;background:#ffffff14;pointer-events:none}
 #prog i{display:block;height:100%;width:0;background:var(--light);box-shadow:0 0 10px #ffe6b388;transition:width .25s linear}
-#view.drag::after{content:'Drop an .obj (and its .mtl) to render it';position:absolute;inset:14px;border:2px dashed #ffe6b399;border-radius:12px;display:grid;place-items:center;color:var(--light);font-size:19px;font-weight:500;background:#0b0a09d9;z-index:2}
+#view.drag::after{content:'Drop a .glb, .gltf or .obj to render it, or an .hdr to light it';position:absolute;inset:14px;border:2px dashed #ffe6b399;border-radius:12px;display:grid;place-items:center;color:var(--light);font-size:19px;font-weight:500;background:#0b0a09d9;z-index:2}
 .msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(520px,90%);background:var(--raise);color:var(--ink);border:1px solid #47423c;border-radius:12px;padding:16px 18px;font-size:14px;box-shadow:0 18px 50px #000b;z-index:3}
 .msg.err b{color:#ff7a6e}
 .msg .btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
@@ -80,7 +80,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;heigh
 input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#3a3631}
 input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--light)}
 input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 4px #ffe6b333}
-body.nodn #sliders .sl:nth-child(n+6){opacity:.4}
+body.nodn #sliders .dnonly{opacity:.4}
+body:not([data-env="sunsky"]) .sunonly{display:none}
 
 .side{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;background:var(--panel);border-left:1px solid var(--rule)}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--rule)}
@@ -132,6 +133,8 @@ body.nodn #sliders .sl:nth-child(n+6){opacity:.4}
   </div>
   <div class="pick">
     <select id="scene" aria-label="Scene">
+      <option value="helmet">Flight helmet (glTF, HDRI)</option>
+      <option value="materials">Material study</option>
       <option value="cornell">Cornell box</option>
       <option value="spheres">Cornell box, glass and mirror</option>
       <option value="knot">Torus knot (48,000 triangles)</option>
@@ -149,8 +152,8 @@ body.nodn #sliders .sl:nth-child(n+6){opacity:.4}
       <option value="mirror">Mirror</option>
       <option value="glass">Glass</option>
     </select>
-    <input type="file" id="file" accept=".obj,.mtl" multiple>
-    <label for="file" class="btn primary">Upload .obj</label>
+    <input type="file" id="file" accept=".glb,.gltf,.bin,.obj,.mtl,.hdr,.png,.jpg,.jpeg,.webp" multiple>
+    <label for="file" class="btn primary">Upload model or .hdr</label>
   </div>
 </header>
 <main>
@@ -176,6 +179,12 @@ body.nodn #sliders .sl:nth-child(n+6){opacity:.4}
             <option value="0">Beauty</option><option value="1">Albedo guide</option><option value="2">Normal guide</option>
             <option value="3">Variance</option><option value="4">BVH traversal cost</option>
           </select></label>
+        <label class="fld"><span>Lighting</span>
+          <select id="env"></select></label>
+        <label class="fld"><span>Tone</span>
+          <select id="tone"><option value="agx">AgX (filmic)</option><option value="aces">ACES fit</option><option value="neutral">Khronos Neutral</option><option value="linear">Linear (clipped)</option></select></label>
+        <label class="fld"><span>Firefly clamp</span>
+          <select id="clamp"><option value="0">Off (unbiased)</option><option value="1000">1,000</option><option value="100">100</option><option value="20">20</option><option value="5">5</option></select></label>
         <label class="fld"><span>Stop at</span>
           <select id="stop"><option value="256">256 spp</option><option value="1024">1,024 spp</option><option value="4096">4,096 spp</option><option value="16384">16,384 spp</option><option value="0">Never</option></select></label>
         <label class="fld"><span>BVH</span>
