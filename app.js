@@ -11,6 +11,10 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('pt.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('pt.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
+// Drop what earlier versions saved under keys this one no longer reads.
+try {
+  for (const k of Object.keys(localStorage)) if (/^pt\.(settings2?|src2?\..*)$/.test(k)) localStorage.removeItem(k);
+} catch { /* storage unavailable */ }
 
 /* ---------- settings & controls ---------- */
 
