@@ -76,7 +76,7 @@ const DEFAULT_SRC = { trace: TRACE, build: BUILD, denoise: DENOISE, display: DIS
 const SRC = {};
 for (const k in DEFAULT_SRC) SRC[k] = store.get('src3.' + k, DEFAULT_SRC[k]);
 let pipes = {}, layouts = {}, sceneBufs = null, sizeBufs = null, envBufs = null, bgs = {}, uni = {}, samplers = null;
-let W = 0, H = 0, frameIdx = 0, inFlight = 0, dirty = true, paused = false, pendingResize = true;
+let W = 0, H = 0, frameIdx = 0, inFlight = 0, dirty = true, paused = false, pendingResize = true, wantSave = false;
 let packed = null, sceneInfo = null, sceneSeed = 1;
 let userMesh = null, userEnv = null, lastScene = null, envData = null;
 const stats = { frames: 0, t0: performance.now(), rate: 0, gpuMs: 0 };
@@ -521,6 +521,7 @@ function tick() {
   rp.setPipeline(pipes.display.render); rp.setBindGroup(0, bgs.display[final]); rp.draw(3); rp.end();
   device.queue.submit([enc.finish()]);
   dirty = false;
+  if (wantSave) { wantSave = false; savePNG(); }
   if (traced) {
     inFlight++;
     const t0 = performance.now(), px = W * H * S.spp;
@@ -528,6 +529,19 @@ function tick() {
       inFlight--; stats.frames += px; stats.gpuMs = performance.now() - t0;
     }).catch(() => { inFlight = 0; });
   }
+}
+
+// The canvas can only be read in the task that drew it, so tick() calls this.
+function savePNG() {
+  const name = `pathtracer-${S.scene}-${frameIdx * S.spp}spp.png`;
+  canvas.toBlob(blob => {
+    if (!blob) { msg('<b>Could not save the image.</b>', 'err'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }, 'image/png');
 }
 
 /* ---------- HUD ---------- */
@@ -559,7 +573,7 @@ const helmet = () => {
   return helmetPromise.catch(e => { helmetPromise = null; throw e; });
 };
 
-async function loadScene(keepCamera = false) {
+async function loadScene(keepCamera = false, keepLight = false) {
   const kind = S.scene;
   if (kind === 'upload' && !userMesh) return;
   const token = ++loadToken;
@@ -580,8 +594,9 @@ async function loadScene(keepCamera = false) {
       cam = camera;
       // A scene brings its own lighting, except on the first load when the visitor's saved choice wins.
       if (lastKind !== null || !saved) {
-        envChange = S.env !== look.env || !envBufs;
-        S.env = look.env; S.envRot = look.rot; S.aperture = look.aperture;
+        // A .hdr that arrived together with the model stays on.
+        if (!keepLight) { envChange = S.env !== look.env || !envBufs; S.env = look.env; S.envRot = look.rot; }
+        S.aperture = look.aperture;
         syncControls(); save();
       }
     }
@@ -641,7 +656,7 @@ async function readFiles(files) {
     opt.disabled = false; opt.textContent = userMesh.name;
     S.scene = 'upload';
     syncControls();
-    await loadScene();
+    await loadScene(false, !!hdr);
     if (userMesh.warnings && userMesh.warnings.length) msg(`Loaded, but ${esc(userMesh.warnings.join('; '))}.`);
   } catch (e) {
     msg(`<b>Could not read ${esc(main.name)}.</b> ${esc(e.message)}`, 'err');
@@ -688,6 +703,7 @@ $('#builder').onchange = e => { S.builder = e.target.value; save(); loadScene(tr
 $('#scale').onchange = e => { S.scale = +e.target.value; save(); pendingResize = true; };
 $('#pause').onclick = () => { paused = !paused; syncControls(); };
 $('#reset').onclick = () => reset();
+$('#save').onclick = () => { wantSave = true; dirty = true; };
 $('#file').onchange = e => { if (e.target.files.length) readFiles(e.target.files); e.target.value = ''; };
 
 const view = $('#view');

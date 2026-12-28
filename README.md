@@ -26,6 +26,8 @@ A progressive path tracer that runs in the browser on WebGPU. It refines a scene
 - **Live shader editor** – four tabs (tracer, BVH build, post, display). Edits compile asynchronously; if a shader fails, the errors are marked in the gutter and the last working pipeline keeps running. Edits persist in `localStorage`; **Revert** restores the shipped source.
 - **Scenes** – the Flight Helmet (glTF, 95k triangles, 18 textures), a material study (gold, lacquer and tinted glass from mirror-smooth to rough), the Cornell box, glass and metal spheres, a torus knot, or your own `.glb`/`.gltf` (with its `.bin` and images) or `.obj` (with `.mtl` and textures). Drop an `.hdr` to light any of them.
 
+**Save PNG** downloads the picture as shown, at the render resolution (set **Resolution** to 100% first for the sharpest file).
+
 ## Running it
 
 It's plain ES modules with no build step. Serve the folder over HTTP (WebGPU needs a secure context, and `localhost` counts):
